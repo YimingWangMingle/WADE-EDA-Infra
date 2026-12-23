@@ -51,9 +51,11 @@ done
 
 ### RL agent · PPO
 
-Train each policy for **204,800 interactions per seed** (seeds 0–4). PPO + WADE fits feedback before training and refreshes it at step 102,400. Each round collects 500 trajectory pairs across the five seeds: 250 share the first 5 decisions and 250 share the first 10. This lets the judge compare how agents proceed both early in a session and halfway through it, with the same number of decisions left for both branches of each pair. Evaluation uses 20 sessions per seed and 20 decisions per session. Across the five seeds, the final evaluation covers 100 trajectories per policy.
+Train each policy for **204,800 interactions per seed** (seeds 0–4). PPO + WADE fits feedback before training and refreshes it at step 102,400. Each round starts with 500 candidate pairs: 250 share the first 5 decisions and 250 share the first 10. After deduplication, up to 10% of the remaining pairs are replaced with cross-prefix comparisons, in the training split only. Evaluation uses 20 sessions per seed and 20 decisions per session. Across the five seeds, the final evaluation covers 100 trajectories per policy.
 
-Run PPO + WADE with the five-seed runner. Set `KREDA_JUDGE_API_KEY`, `JUDGE_BASE_URL` and `MAX_CALLS` (the expert call budget per round) before labeling.
+Start with an empty `rl-agents/output/release-zero` or pass the same new `--output` directory to every stage. The runner enables AEWO automatically. Export `KREDA_JUDGE_API_KEY` and set `JUDGE_BASE_URL` to a judge endpoint supporting `gpt-6.2-sol` (omit `/chat/completions`). Set `MAX_CALLS` per round: each pair needs two judgments (up to 1,000 calls before retries).
+
+Before each `fit`, check `ppo/<round>/expert/summary.json` under the output directory. If `missing` is nonzero, rerun that round's `label`, increasing the cumulative limit if exhausted. Both orders must support the same winner with verifiable citations; fitting needs accepted pairs in both training and validation.
 
 ```bash
 run() { python rl-agents/run_five_seeds.py cpu "$@" --method ppo; }
@@ -72,9 +74,19 @@ For plain PPO, use `run controls`. The runner also supports A2C, DQN and REINFOR
 
 ### LLM agent · Qwen3.5-9B
 
-Install `python -m pip install -e '.[llm]'` and download the pinned [Qwen3.5-9B base model](https://huggingface.co/Qwen/Qwen3.5-9B/tree/c202236235762e1c871ad0ccb60c8ee5ba337b9a). The training launchers use Ascend, CANN and `torch_npu`; mount the base model at `/model` and the restored Galaxy directory at `/galaxy`.
+**Local checks.** Verify the archived feedback inputs and the released adapter without a judge or NPU. To refit the reward and potential models, append `--fit <new-output-directory>` to either Python command, using a separate directory for each round.
 
-For GRPO + LoRA + WADE, use `llm-agents/supervision/` to prepare initial feedback, then `llm-agents/grpo/phase-one/` for groups 1–16. After collecting and labeling midpoint pairs, run `llm-agents/grpo/phase-two/launch.sh fit` and `train` on the server with the group 16 checkpoint and training state. Training uses rank-4 LoRA and 32 groups of four 20-decision trajectories (2,560 decisions). For 50 matched evaluation sessions of up to 20 decision rounds, set `WADE_BASE_MODEL` and `WADE_IMAGE` and run `bash llm-agents/evaluation/final50/launch.sh`.
+```bash
+python llm-agents/supervision/initial-fit/initial.py
+python llm-agents/grpo/phase-two/midpoint.py
+bash llm-agents/evaluation/final50/launch.sh --check-only
+```
+
+**Training and evaluation.** Install `python -m pip install -e '.[llm]'` and download the pinned [Qwen3.5-9B base model](https://huggingface.co/Qwen/Qwen3.5-9B/tree/c202236235762e1c871ad0ccb60c8ee5ba337b9a). The training launchers assume the original Ascend server layout (Docker, CANN, `torch_npu`, named containers and mounts under `/root/.cache/modelscope/wade`). These are not provisioned by the repository.
+
+For GRPO + LoRA + WADE, prepare initial feedback via `llm-agents/supervision/` using the archived inputs. Phase one checks the scorer hashes in `boundary.py`. Run `bash launch.sh` from `llm-agents/grpo/phase-one/` for groups 1–16. Phase two requires the group 16 checkpoint and training state, not just the released adapter. From the repository root, run `bash llm-agents/grpo/phase-two/launch.sh fit` with the archived midpoint feedback, then `bash llm-agents/grpo/phase-two/launch.sh train` after the fit container exits successfully. Training uses rank-4 LoRA and 32 groups of four 20-decision trajectories (2,560 decisions).
+
+To evaluate the released adapter for 50 matched sessions of up to 20 decisions, export `WADE_BASE_MODEL` (local base model directory) and `WADE_IMAGE` (local vLLM Ascend Docker image), then run `bash llm-agents/evaluation/final50/launch.sh`. Set `WADE_NPU` if the device is not 5 and choose a new `WADE_OUT` directory for repeat runs.
 
 Comparisons include frozen Qwen3.5 (0.8B, 4B and 9B), Gemma 3 4B IT, DeepAnalyze-8B and Qwen3.5-9B trained with execution feedback. Reward ablations compare fixed WADE feedback with curiosity and ATENA-style rewards.
 
