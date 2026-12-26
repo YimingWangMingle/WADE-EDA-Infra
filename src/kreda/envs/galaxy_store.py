@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from kreda.contracts.models import NOMINAL_COLUMNS
+
 EXPLORATION_COLUMNS = ("u", "g", "r", "i", "z", "petroRad_r", "redshift")
 
 
@@ -58,7 +60,10 @@ class GalaxyStore:
         *,
         bin_edges: Mapping[str, Sequence[float]] | None = None,
         dataset_version: str,
+        exploration_columns=None,
     ) -> None:
+        if exploration_columns is not None:
+            self.exploration_columns = tuple(exploration_columns)
         if n_bins < 2:
             raise ValueError("n_bins must be at least 2")
         missing = {"objID", *self.exploration_columns} - set(frame.columns)
@@ -93,9 +98,10 @@ class GalaxyStore:
         n_bins: int,
         row_limit: int | None = None,
         bin_edges: Mapping[str, Sequence[float]] | None = None,
+        exploration_columns=None,
     ) -> GalaxyStore:
         path = Path(path)
-        columns = ["objID", *cls.exploration_columns]
+        columns = ["objID", *(exploration_columns or cls.exploration_columns)]
         frame = pd.read_csv(
             path,
             usecols=columns,
@@ -110,6 +116,7 @@ class GalaxyStore:
             n_bins,
             bin_edges=bin_edges,
             dataset_version=dataset_version,
+            exploration_columns=exploration_columns,
         )
 
     @property
@@ -143,6 +150,8 @@ class GalaxyStore:
 
     def neighbors(self, candidate: CandidateSet, column: str) -> list[CandidateSet]:
         self._validate_column(column)
+        if column in NOMINAL_COLUMNS:
+            raise InvalidOperation("unordered categories have no neighbors")
         current = next(
             (predicate for predicate in candidate.predicates if predicate.column == column),
             None,
@@ -184,6 +193,8 @@ class GalaxyStore:
         return candidates[:limit]
 
     def distribution(self, candidate: CandidateSet) -> list[CandidateSet]:
+        if NOMINAL_COLUMNS & candidate.predicate_columns:
+            raise InvalidOperation("unordered categories cannot be shifted")
         if len(candidate.predicates) < 2:
             raise InvalidOperation("distribution requires at least two predicates")
 

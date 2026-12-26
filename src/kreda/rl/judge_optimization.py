@@ -19,13 +19,14 @@ from kreda.rl.io import (
 )
 from kreda.rl.judge_encoding import (
     ENCODING,
-    FORMAT_GUIDE,
     decode_evidence,
     encode_evidence,
     semantic_evidence,
     task_content,
 )
 from kreda.rl.judging import compact_pair
+from kreda.rl.private_text import material_text
+from kreda.rl.prompts import CARDS_GUIDE, FORMAT_GUIDE
 
 
 def _summary(values):
@@ -89,13 +90,13 @@ def optimize_judge(source, output, *, pilot_pairs=5, baseline_responses=None, en
     ordered = sorted(
         pairs, key=lambda p: (rank.get(p["pair_id"], len(selected)), digest(p["pair_id"]))
     )
-    prompt_original = (source / "system_prompt.txt").read_text(encoding="utf-8")
-    prompt = prompt_original + FORMAT_GUIDE
+    prompt_original = material_text(source)
+    prompt = prompt_original + FORMAT_GUIDE if not cards else prompt_original
     if cards:
         marker = "Region definitions are shared in a registry;"
         if marker not in prompt_original:
             raise ValueError("unexpected source prompt; cannot separate rubric from format")
-        prompt = prompt_original.split(marker)[0] + judge_cards.GUIDE
+        prompt = prompt_original.split(marker)[0] + CARDS_GUIDE
     sizes, prefix_sizes, task_hashes, audit = [], [], [], []
     with publication(output) as path:
         shutil.copyfile(source / "traces.jsonl", path / "traces.jsonl")
@@ -174,6 +175,7 @@ def optimize_judge(source, output, *, pilot_pairs=5, baseline_responses=None, en
                 "split_counts": manifest["split_counts"],
                 "source_judge_sha256": file_hash(source / "files.json"),
                 "source_prompt_sha256": digest(prompt_original),
+                **({"rubric_version": manifest["rubric_version"]} if "rubric_version" in manifest else {}),
                 "prompt_sha256": digest(prompt),
                 "task_sha256": digest(task_hashes),
                 "quality_prompt_preserved": not cards,

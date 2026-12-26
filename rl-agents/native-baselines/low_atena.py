@@ -48,8 +48,8 @@ def native_reward_checks(env):
     cfg.arch = "FFGaussian"
     _, back, _, info = env.step(np.array([0, 0, 0, 0., 0, 0]))
     back_humanity = info["reward_info"].humanity
-    column = env.env_dataset_prop.KEYS.index("redshift")
-    term = float(env.data.redshift.dropna().iloc[0])
+    column = len(env.env_dataset_prop.KEYS) - 1
+    term = float(env.data[env.env_dataset_prop.KEYS[column]].dropna().iloc[0])
     _, _, _, filtered = env.step(np.array([1, column, 2, 0., 0, 0]), filter_term=term)
     _, _, _, grouped = env.step(np.array([2, column, 0, 0., 0, 0]))
     cfg.arch = previous
@@ -249,7 +249,7 @@ def evaluate(request, source_root, output, checkpoint, episodes, seed_base, allo
     factory, agent, frame, _ = create_runtime(source_root, meta["configuration"])
     agent.load(str(checkpoint / "checkpoint"))
     env = factory()
-    columns = ["u", "g", "r", "i", "z", "petroRad_r", "redshift"]
+    columns = request.get("columns", ["u", "g", "r", "i", "z", "petroRad_r", "redshift"])
     if request.get("histogram_edges"):
         edges = {c: [-np.inf, *values[1:-1], np.inf]
                  for c, values in request["histogram_edges"].items()}

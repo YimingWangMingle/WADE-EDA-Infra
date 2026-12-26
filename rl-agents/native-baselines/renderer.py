@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from kreda.rl.release_protocol import BLIND_EFFORT, BLIND_MODEL
+from kreda.rl.prompts import DOMAIN, RUBRIC, TRAJECTORIES
 
 STATS = ['valid_count', 'missing_count', 'mean', 'std', 'bin_counts']
 COMPARATORS = ['ppo', 'terminal', 'atena', 'dora', 'random']
@@ -88,9 +89,9 @@ def render(trace):
 def prepare(raw, output):
     if output.exists():
         raise ValueError('Refusing to overwrite frozen materials')
-    here = Path(__file__).resolve().parent
-    rubric = (here/'rubric.txt').read_text(encoding='utf-8')
-    guide = (here/'format-guide.txt').read_text(encoding='utf-8')
+    rubric = RUBRIC + '\n\n' + DOMAIN["galaxy"]
+    guide = TRAJECTORIES
+    context = None
     pairs = [json.loads(s) for s in (raw/'pairs.jsonl').read_text().splitlines()]
     sessions = {s['session_key']:s for s in map(json.loads, (raw/'sessions.jsonl').read_text().splitlines())}
     selected = select_pairs(pairs)
@@ -108,13 +109,17 @@ def prepare(raw, output):
             trace = cache[session['trace_file']][session['line']-1]
             if trace['trace_id'] != session['trace_id']:
                 raise ValueError('Session index mismatch')
+            if context is None:
+                context = trace["context"]
+            if trace["context"] != context or "redshift" not in trace["histogram_edges"]:
+                raise ValueError("expected the same Galaxy task throughout the pilot")
             cards.append(render(trace))
         grade_first = int(digest((SELECTION_SALT+':order:'+pair['pair_key']).encode()), 16) % 2 == 0
         mapping.append(dict(pair, pilot_pair=index, grade_first=grade_first))
         for order in range(2):
             first = grade_first if order == 0 else not grade_first
             a, b = cards if first else reversed(cards)
-            prompt = rubric+'\n\n'+guide+'\n\nTrajectory A:\n'+canonical(a)+'\n\nTrajectory B:\n'+canonical(b)+'\n'
+            prompt = rubric+'\n\nTask: '+context+'\n\n'+guide+'\n\nTrajectory A:\n'+canonical(a)+'\n\nTrajectory B:\n'+canonical(b)+'\n'
             name = f'prompts/{index:02d}-{order}.txt'
             path = output/name
             path.parent.mkdir(exist_ok=True)
@@ -124,8 +129,8 @@ def prepare(raw, output):
     save(output/'audit-map.json', mapping)
     manifest = {'version':1, 'model':BLIND_MODEL, 'effort':BLIND_EFFORT, 'pairs':20, 'logical_calls':40,
                 'sampling_salt':SELECTION_SALT, 'calls':calls,
-                'rubric_sha256':digest((here/'rubric.txt').read_bytes()),
-                'guide_sha256':digest((here/'format-guide.txt').read_bytes()),
+                'rubric_sha256':digest(rubric.encode()),
+                'guide_sha256':digest(guide.encode()),
                 'audit_map_sha256':digest((output/'audit-map.json').read_bytes()),
                 'source_archive_sha256':'dc5cb714b7b566034452e7752a4d0f635a7693ab03f10973e14035f3007cd207',
                 'source_index_sha256':{n:digest((raw/n).read_bytes()) for n in ['pairs.jsonl','sessions.jsonl','binding.json']},

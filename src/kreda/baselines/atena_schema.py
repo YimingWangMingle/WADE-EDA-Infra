@@ -38,7 +38,7 @@ def create_runtime(source_root, request, *, create_agent=True):
         raise ValueError("data_cache_size must be positive")
     for key, value in settings.items():
         setattr(cfg, key, value)
-    columns = ["u", "g", "r", "i", "z", "petroRad_r", "redshift"]
+    columns = request.get("columns", ["u", "g", "r", "i", "z", "petroRad_r", "redshift"])
     keys = ["objID", *columns]
     frame = pd.read_csv(request["dataset_path"], usecols=keys, dtype={"objID": str},
                         nrows=request.get("row_limit"))[keys]
@@ -132,7 +132,8 @@ def create_runtime(source_root, request, *, create_agent=True):
 
     args = SimpleNamespace(
         arch="FFParamSoftmax", bound_mean=False, adam_lr=.0003, weight_decay=0., gpu=-1,
-        ppo_gamma=.995, ppo_lambda=.97, ppo_update_interval=request["update_interval"],
+        ppo_gamma=1.0 if request.get("feedback") else .995,
+        ppo_lambda=.97, ppo_update_interval=request["update_interval"],
         batchsize=request["batch_size"], epochs=request["epochs"], entropy_coef=0.,
         standardize_advantages=False, load="",
     )

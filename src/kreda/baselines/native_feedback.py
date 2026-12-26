@@ -47,7 +47,8 @@ def features(step):
         np.log1p(sizes.max(initial=0)),
         float(step.get("outcome") == "valid"),
     ]
-    for col in COLS:
+    columns = populations[0]["statistics"] if populations else {}
+    for col in (sorted(columns) if columns and set(columns) != set(COLS) else COLS):
         hist = np.zeros(10)
         count = missing = 0
         for p in populations:

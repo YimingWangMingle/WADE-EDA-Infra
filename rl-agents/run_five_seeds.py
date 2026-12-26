@@ -14,6 +14,7 @@ from kreda.rl.release_protocol import (
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / 'configs/kreda/galaxy.yaml'
+WADE_CONFIG = CONFIG.with_name('galaxy-aewo.yaml')
 NATIVE = ROOT / 'native-baselines/run.py'
 CPU = ROOT / 'cpu-baselines'
 CPU_METHODS = ('ppo', 'a2c')
@@ -85,7 +86,7 @@ def train_control(arm, seed, directory, source=None):
 
 
 def cpu_workflow(action, method, round_name, root, parents, *args):
-    run(CPU / 'workflow.py', action, method, round_name, root, CONFIG,
+    run(CPU / 'workflow.py', action, method, round_name, root, WADE_CONFIG,
         *(parents[seed] for seed in TRAINING_SEEDS), *args)
 
 
@@ -101,7 +102,7 @@ def fit_policy(method, round_name, root, parents, seed):
         if method == 'ppo':
             cpu_workflow('train', method, round_name, root, parents, '--output', stage, '--seed', seed)
         else:
-            run(CPU / 'train.py', '--config', CONFIG, '--output', stage, '--arm', arm, '--seed', seed,
+            run(CPU / 'train.py', '--config', WADE_CONFIG, '--output', stage, '--arm', arm, '--seed', seed,
                 '--source', source, '--release-round', round_name, '--feedback-binding', binding,
                 '--reward', fit / 'reward', '--potential', fit / 'potential')
         stage.rename(dest)
@@ -127,7 +128,8 @@ def evaluate(arm, directory, checkpoints):
         if not output.exists():
             output.parent.mkdir(parents=True, exist_ok=True)
             stage = output.with_name(f'.{output.name}-{uuid4().hex}')
-            run(CPU / 'evaluate.py', '--arm', arm, '--seed', seed, '--config', CONFIG,
+            config = WADE_CONFIG if arm.endswith('-wade') else CONFIG
+            run(CPU / 'evaluate.py', '--arm', arm, '--seed', seed, '--config', config,
                 '--checkpoint', checkpoint, '--output', stage, '--release')
             stage.rename(output)
         verify_publication(output)
@@ -185,7 +187,9 @@ def run_cpu(phase, directory, method, round_name, responses):
 
 
 def main():
+    global CONFIG, WADE_CONFIG
     parser = argparse.ArgumentParser()
+    parser.add_argument('--dataset-dir', type=Path)
     parser.add_argument('family', choices=('cpu', 'native'))
     parser.add_argument('phase', choices=('controls', 'prepare', 'label', 'fit', 'midpoint', 'refresh', 'refine'))
     parser.add_argument('--output', type=Path)
@@ -210,6 +214,28 @@ def main():
         os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     home = ROOT if args.family == 'cpu' else NATIVE.parent
     directory = (args.output or home / 'output/release-zero').resolve()
+    os.environ.pop('WADE_NATIVE_DATA', None)
+    marker = directory / 'dataset.json'
+    if args.dataset_dir:
+        if not args.output:
+            parser.error('provide a separate --output for each dataset')
+        data = args.dataset_dir.resolve()
+        verify_publication(data)
+        if read_json(data / 'manifest.json')['name'] != 'covertype':
+            parser.error('the RL generalization protocol requires Covertype')
+        binding = {'data': file_hash(data / 'files.json')}
+        if marker.exists():
+            if read_json(marker) != binding:
+                parser.error('different dataset in output')
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+            if any(directory.iterdir()):
+                parser.error('use an empty output for a new dataset')
+            write_json(marker, binding)
+        CONFIG, WADE_CONFIG = data / 'config.yaml', data / 'wade.yaml'
+        os.environ['WADE_NATIVE_DATA'] = str(data)
+    elif marker.exists():
+        parser.error('this output requires --dataset-dir')
     for method in (args.method,) if args.method else methods:
         if args.phase == 'label':
             root = directory / method / args.round

@@ -31,7 +31,7 @@ class EvidenceEnv(gym.Wrapper):
             raise ValueError("potential reward requires an independently fitted potential")
         self.steps = []
         self.seen = set()
-        self.root = self.extractor.region(env.store.root())
+        self.root = None
         self.previous = 0.0
 
     def action_masks(self):
@@ -39,6 +39,7 @@ class EvidenceEnv(gym.Wrapper):
 
     def reset(self, **kwargs):
         observation, info = self.env.reset(**kwargs)
+        self.root = self.extractor.region(self.env.store.root())
         self.steps = []
         self.seen = {self.root.region_id}
         self.previous = (

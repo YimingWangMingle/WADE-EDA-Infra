@@ -4,8 +4,9 @@ from collections import Counter, OrderedDict, defaultdict, deque
 from concurrent.futures import Future
 from dataclasses import dataclass
 from fractions import Fraction
-from math import isfinite, log2
-from random import Random
+from functools import lru_cache
+from itertools import combinations
+from math import isfinite
 from sys import getsizeof
 from threading import Condition
 from time import perf_counter
@@ -85,6 +86,186 @@ def size(table, key):
     )
 
 
+def _pareto(points, capacity):
+    best = float("inf")
+    result = []
+    cheapest = {}
+    for used, cost, keys in points:
+        if used <= capacity and (used not in cheapest or cost < cheapest[used][0]):
+            cheapest[used] = cost, keys
+    for used in sorted(cheapest):
+        cost, keys = cheapest[used]
+        if used <= capacity and cost < best:
+            result.append((used, cost, keys))
+            best = cost
+    return result
+
+
+def _plans(frontier, tables, costs, access, latency=0.0):
+    count = len(frontier)
+    full = (1 << count) - 1
+    options = defaultdict(list)
+    for i, q in enumerate(frontier):
+        options[1 << i].append((costs.get(q, 1e-5), None))
+        for key, (table, _) in tables.items():
+            if key.covers(q):
+                kind = "exact" if q == key else "projection"
+                options[1 << i].append((max(1, len(table)) * access[kind], key))
+    masks = range(1, full + 1) if count <= 6 else sorted({
+        full, *(sum(1 << i for i, q in enumerate(frontier) if key.covers(q))
+                for key in frontier)
+    })
+    for mask in masks:
+        if mask.bit_count() > 1:
+            consumers = [q for i, q in enumerate(frontier) if mask & (1 << i)]
+            work = max(costs.get(q, 1e-5) for q in consumers)
+            options[mask].append((work, None))
+
+    @lru_cache(None)
+    def solve(left):
+        if not left:
+            return 0.0, ()
+        best = float("inf")
+        for mask, choices in options.items():
+            if mask & left != mask or (not latency and not mask & (left & -left)):
+                continue
+            work, source = min(choices, key=lambda p: p[0])
+            rest, tail = solve(left ^ mask)
+            value = work * (1 + latency * left.bit_count()) + rest
+            if value < best:
+                best, plans = value, ((mask, source),) + tail
+        return best, plans
+
+    return solve(full)
+
+
+def _bundles(frontier, tables, capacity, width=8):
+    covers = {k: {q for q in frontier if k.covers(q)} for k in tables}
+    partial = [(0, frozenset(), frozenset(frontier))]
+    while partial:
+        candidates = {}
+        for used, chosen, missing in partial:
+            if not missing:
+                yield chosen
+                continue
+            consumer = next(q for q in frontier if q in missing)
+            for key, answers in covers.items():
+                size = used + tables[key][1]
+                if consumer in answers and size <= capacity:
+                    keys = chosen | {key}
+                    candidates[keys] = size, keys, missing - answers
+        partial = sorted(candidates.values(), key=lambda p: (p[0], len(p[2])))[:width]
+
+
+class JointOptimizer:
+    def __init__(self, capacity, window):
+        self.capacity = capacity
+        self.history = deque(maxlen=window)
+        self.leaves = {}
+        self.tree = {}
+        self.width = 1
+        self.recomputed = 0
+
+    def _components(self, references, available):
+        parents = list(range(len(references)))
+        owners = {}
+
+        def root(i):
+            while parents[i] != i:
+                parents[i] = parents[parents[i]]
+                i = parents[i]
+            return i
+
+        by_region = defaultdict(list)
+        for k in available:
+            by_region[k.population, k.measure].append(k)
+        for i, batch in enumerate(references):
+            for k in by_region[batch[0].population, batch[0].measure]:
+                if any(k.covers(q) for q in batch):
+                    parents[root(i)] = root(owners.setdefault(k, i))
+        batches, keys = defaultdict(list), defaultdict(list)
+        for i, batch in enumerate(references):
+            batches[root(i)].append(batch)
+        for k in available:
+            keys[root(owners[k]) if k in owners else None].append(k)
+        for component, group in keys.items():
+            yield tuple(batches[component]), tuple(group)
+
+    def _local(self, batches, tables, old, costs, access):
+        candidates = tuple(tables)
+        if not batches and len(candidates) > 6:
+            states = (frozenset(candidates[i:]) for i in range(len(candidates) + 1))
+        elif len(candidates) <= 6:
+            states = (frozenset(s) for n in range(len(candidates) + 1)
+                      for s in combinations(candidates, n))
+        else:
+            states = {old, frozenset(), frozenset(candidates)}
+            for k in candidates:
+                states.update((frozenset([k]), old - {k}, old | {k}))
+            for batch in batches:
+                for bundle in _bundles(batch, tables, self.capacity):
+                    states.update((bundle, old | bundle))
+
+        def points():
+            for keys in states:
+                size = sum(tables[k][1] for k in keys)
+                if size > self.capacity:
+                    continue
+                selected = {k: tables[k] for k in keys}
+                work = sum(_plans(batch, selected, costs, access)[0] for batch in batches)
+                change = access["change"] * sum(tables[k][1] for k in keys ^ old)
+                yield size, work + change, keys
+
+        return _pareto(points(), self.capacity)
+
+    def select(self, current, cache, produced, costs, access):
+        available = {**cache, **produced}
+        references = [*self.history, *([current] if current else [])]
+        problems = {}
+        untouched = frozenset()
+        fits = sum(n for _, n in available.values()) <= self.capacity
+        for batches, keys in self._components(references, available):
+            old = frozenset(k for k in keys if k in cache)
+            if not batches and fits:
+                untouched = old
+                continue
+            signature = (batches, tuple((k, available[k][1], len(available[k][0])) for k in keys),
+                         old, tuple(costs.get(q) for b in batches for q in b),
+                         tuple(access.items()) if batches else access["change"])
+            problems[signature] = batches, keys, old
+
+        dirty = set()
+        for sig in self.leaves.keys() - problems.keys():
+            slot = self.leaves.pop(sig)
+            self.tree.pop(self.width + slot)
+            dirty.add(slot)
+        if len(problems) > self.width:
+            leaves = {slot: self.tree[self.width + slot] for slot in self.leaves.values()}
+            self.width = 1 << (len(problems) - 1).bit_length()
+            self.tree = {self.width + slot: v for slot, v in leaves.items()}
+            dirty.update(leaves)
+        free = iter(sorted(set(range(self.width)) - set(self.leaves.values())))
+        for sig, (batches, keys, old) in problems.items():
+            if sig not in self.leaves:
+                slot = next(free)
+                self.leaves[sig] = slot
+                self.tree[self.width + slot] = self._local(
+                    batches, {k: available[k] for k in keys}, old, costs, access)
+                dirty.add(slot)
+                self.recomputed += 1
+        empty = [(0, 0.0, frozenset())]
+        nodes = {(self.width + i) // 2 for i in dirty}
+        while nodes and 0 not in nodes:
+            for node in nodes:
+                left = self.tree.get(2 * node, empty)
+                right = self.tree.get(2 * node + 1, empty)
+                self.tree[node] = _pareto(
+                    ((a + b, x + y, u | v) for a, x, u in left for b, y, v in right
+                     if a + b <= self.capacity), self.capacity)
+            nodes = {n // 2 for n in nodes}
+        return self.tree.get(1, empty)[-1][2] | untouched
+
+
 class Execution:
     def __init__(
         self,
@@ -93,14 +274,16 @@ class Execution:
         capacity=8 << 20,
         wait_ms=2.0,
         latency_weight=1.0,
-        history=2048,
+        history=16,
         lookahead=3,
         policy_version="initial",
+        frontier_size=8,
     ):
         if (
             mode not in {"independent", "exact", "aewo"}
             or capacity < 0
             or history < 1
+            or not 1 <= frontier_size <= 12
             or lookahead < 1
         ):
             raise ValueError("invalid execution configuration")
@@ -109,10 +292,8 @@ class Execution:
         self.store, self.mode, self.capacity = store, mode, int(capacity)
         self.delay, self.weight, self.lookahead = wait_ms / 1000, latency_weight, lookahead
         self.version = str(policy_version)
-        self.samples = deque(maxlen=history)
-        self.index = defaultdict(deque)
-        self.serial = 0
-        self.errors = deque(maxlen=64)
+        self.frontier_size = frontier_size
+        self.optimizer = JointOptimizer(self.capacity, history)
         self.access_cost = {"exact": 1e-7, "projection": 1e-7, "change": 1e-10}
         self.cache, self.cost, self.bytes = OrderedDict(), {}, 0
         self.stats, self.sessions = Counter(), WeakSet()
@@ -158,215 +339,109 @@ class Execution:
         with self.cv:
             self.version = str(version)
 
-    def observe(self, session, q, now):
-        dt = session.generation_seconds
-        session.generation_seconds = 0.0
-        forecast = self.scenarios(session)
-        if forecast:
-            weights = Counter()
-            for seq, w in forecast:
-                if seq:
-                    weights[seq[0][0]] += w
-            z = sum(weights.values())
-            if z:
-                self.errors.append(
-                    sum(
-                        abs(float(k == q) - weights[k] / z) * self.cost.get(k, 0.0)
-                        for k in set(weights) | {q}
-                    )
-                )
-        for index, (context, continuation, version, serial) in enumerate(
-            reversed(session.open_records)
-        ):
-            if index >= self.lookahead:
-                break
-            continuation.append((q, dt))
-        if len(self.samples) == self.samples.maxlen:
-            expired = self.samples[0]
-            for d in (1, 2, 3):
-                k = expired[0][:d]
-                self.index[k].popleft()
-                if not self.index[k]:
-                    del self.index[k]
-        self.serial += 1
-        row = (session.context(), [(q, dt)], self.version, self.serial)
-        self.samples.append(row)
-        for d in (1, 2, 3):
-            self.index[row[0][:d]].append(row)
-        session.open_records.append(row)
+    def generation_order(self, sessions, slots, now):
+        ready = sorted((s for s in sessions if s.active and s.remaining > 0 and not s.busy),
+                       key=lambda s: s.delivered)
+        if not ready:
+            return []
+        anchor = ready[0].source_region
+        return sorted(ready, key=lambda s: (
+            now < s.delivered + self.delay,
+            now < s.delivered + self.delay and s.source_region != anchor,
+        ))[:slots]
 
-    def scenarios(self, session):
-        ctx = session.context()
-        for depth in (3, 2, 1):
-            selected = []
-            for c, seq, v, serial in reversed(self.index.get(ctx[:depth], ())):
-                selected.append(
-                    (
-                        seq[: min(self.lookahead, session.remaining)],
-                        (0.97 ** min(self.serial - serial, 2000))
-                        * (1 if v == self.version else 0.2),
-                    )
-                )
-                if len(selected) == 16:
-                    break
-            if len(selected) >= 2:
-                return selected
-        return []
+    def frontier(self, now):
+        head = min(self.pending, key=lambda row: row[3])
+        if self.mode != "aewo":
+            return [head], 0.0
+        query = head[1]
+        rows = sorted((r for r in self.pending if r[1].population == query.population
+                       and r[1].measure == query.measure), key=lambda r: r[3])
+        batch = rows[:self.frontier_size]
+        wait = max(0.0, head[3] + self.delay - now)
+        if (len(batch) == self.frontier_size or query in self.cache
+                or not any(s.active and not s.busy and s.generating for s in self.sessions)):
+            wait = 0.0
+        return batch, wait
 
-    def demand(self):
-        demand = Counter(row[1] for row in self.pending)
-        for s in self.sessions:
-            if not s.active:
-                continue
-            rows = self.scenarios(s)
-            if s.busy:
-                rows = [(seq, w) for seq, w in rows if seq and seq[0][0] == s.issued]
-            z = sum(w for _, w in rows)
-            for seq, w in rows:
-                for q, _ in seq[1:] if s.busy else seq:
-                    demand[q] += w / z
-        return demand
-
-    def lookup(self, q):
-        start = perf_counter()
-        if self.mode != "independent" and q in self.cache:
-            self.stats["exact_hits"] += 1
-            self.cache.move_to_end(q)
-            result = self.cache[q][0].copy()
-            self.access_cost["exact"] = 0.8 * self.access_cost["exact"] + 0.2 * (
-                perf_counter() - start
-            ) / max(1, len(result))
-            return result
+    def _execute_batch(self, batch):
+        frontier = tuple(row[1] for row in batch)
+        answers = [None] * len(batch)
+        produced = {}
         if self.mode == "aewo":
-            eligible = [k for k in self.cache if k.covers(q)]
-            if eligible:
-                k = min(eligible, key=lambda k: len(self.cache[k][0]))
-                self.stats["rollups"] += 1
-                result = project(self.cache[k][0], k.keys, q.keys)
-                self.access_cost["projection"] = 0.8 * self.access_cost["projection"] + 0.2 * (
-                    perf_counter() - start
-                ) / max(1, len(self.cache[k][0]))
-                return result
-        return None
+            sources = {k: entry for k, entry in self.cache.items()
+                       if any(k.covers(q) for q in frontier)}
+            _, plans = _plans(frontier, sources, self.cost, self.access_cost, self.weight)
+        else:
+            plans = [(1, frontier[0] if self.mode == "exact" and frontier[0] in self.cache else None)]
 
-    def retain(self, q, table, cost):
-        if self.mode == "independent" or q in self.cache:
-            return
-        n = size(table, q)
-        if n > self.capacity:
-            return
-        victims = list(self.cache)
-        if self.mode == "aewo" and any(self.scenarios(s) for s in self.sessions if s.active):
-            demand = self.demand()
-            demand.setdefault(q, 0.0)
+        for mask, key in plans:
+            indices = [i for i in range(len(batch)) if mask & (1 << i)]
+            if key is not None and key in self.cache and key.covers(frontier[indices[0]]):
+                i = indices[0]
+                start = perf_counter()
+                answers[i] = project(self.cache[key][0], key.keys, frontier[i].keys)
+                self.cache.move_to_end(key)
+                self.stats["exact_hits" if key == frontier[i] else "rollups"] += 1
+                self.stats["retrieval_seconds"] += perf_counter() - start
+            else:
+                self._scan_plan(batch, indices, answers, produced)
 
-            def benefit(keys):
-                total = 0.0
-                for f, frequency in demand.items():
-                    baseline = self.cost.get(f, cost)
-                    accesses = [baseline]
-                    for k in keys:
-                        if k.covers(f):
-                            cells = len(table if k == q else self.cache[k][0])
-                            accesses.append(
-                                self.access_cost["exact" if k == f else "projection"]
-                                * max(1, cells)
-                            )
-                    total += frequency * (baseline - min(accesses))
-                return total
 
-            old = set(victims)
-            old_value = benefit(old)
-            victims = victims[:16] if self.bytes + n > self.capacity else []
-            victims.sort(key=lambda k: (old_value - benefit(old - {k})) / self.cache[k][1])
-            retained = old.copy()
-            usage = self.bytes + n
-            for k in victims:
-                if usage <= self.capacity:
-                    break
-                usage -= self.cache[k][1]
-                retained.remove(k)
-            if usage > self.capacity:
-                return
-            gain = benefit(retained | {q}) - old_value
-            margin = sum(self.errors) / max(1, len(self.errors))
-            if (
-                gain
-                <= self.access_cost["change"] * (n + sum(self.cache[k][1] for k in old - retained))
-                + margin
-            ):
-                return
         start = perf_counter()
-        while self.bytes + n > self.capacity:
-            self.bytes -= self.cache.pop(victims.pop(0))[1]
-        self.cache[q] = (table, n)
-        self.bytes += n
-        self.access_cost["change"] = 0.8 * self.access_cost["change"] + 0.2 * (
-            perf_counter() - start
-        ) / max(1, n)
+        if self.mode == "aewo":
+            if produced:
+                self._materialize(frontier, produced)
+            self.optimizer.history.append(frontier)
+        elif self.mode == "exact":
+            for k, entry in produced.items():
+                while self.bytes + entry[1] > self.capacity:
+                    self.bytes -= self.cache.popitem(last=False)[1][1]
+                self.cache[k] = entry
+                self.bytes += entry[1]
+        self.stats["admission_seconds"] += perf_counter() - start
+        for row, answer in zip(batch, answers, strict=True):
+            row[4].set_result(answer)
 
-    def waiting(self, now):
-        if self.mode != "aewo" or not self.delay:
-            return 0.0
-        expiry = min(row[3] + self.delay for row in self.pending)
-        bound = expiry - now
-        if bound <= 0:
-            return 0.0
-        head = self.pending[0][1]
-        ready = [
-            q
-            for _, q, *_ in self.pending
-            if (q.population, q.measure) == (head.population, head.measure)
-        ]
-        candidates = []
-        for s in self.sessions:
-            if not s.active or s.busy or not s.generating:
-                continue
-            elapsed = now - s.delivered
-            rows = [(seq[0], w) for seq, w in self.scenarios(s) if seq and seq[0][1] >= elapsed]
-            total = sum(w for _, w in rows)
-            if total:
-                candidates.append(
-                    ([(dt - elapsed, f) for (f, dt), _ in rows], [w / total for _, w in rows])
-                )
-        if not candidates:
-            return 0.0
-        rng = Random(self.serial)
-        scenarios = [
-            sorted(
-                (
-                    when
-                    for opts, weights in candidates
-                    for when in rng.choices(opts, weights, k=1)
-                    if not any(k.covers(when[1]) for k in self.cache)
-                ),
-                key=lambda item: item[0],
-            )
-            for _ in range(8)
-        ]
+    def _materialize(self, frontier, produced):
+        keep = self.optimizer.select(frontier, self.cache, produced, self.cost, self.access_cost)
+        for k in self.cache.keys() - keep:
+            self.bytes -= self.cache.pop(k)[1]
+        for k, entry in produced.items():
+            if k in keep:
+                self.cache[k] = entry
+                self.bytes += entry[1]
 
-        def objective(t):
-            total = 0.0
-            for arrivals in scenarios:
-                queue = [(0.0, q) for q in ready] + arrivals
-                clock = t
-                while queue:
-                    at, first = queue[0]
-                    clock = max(clock, at)
-                    batch = [
-                        row
-                        for row in queue
-                        if row[0] <= clock
-                        and (row[1].population, row[1].measure) == (first.population, first.measure)
-                    ]
-                    chosen = set(batch)
-                    queue = [row for row in queue if row not in chosen]
-                    work = max(self.cost.get(q, 1e-5) for _, q in batch)
-                    clock += work
-                    total += work + self.weight * sum(clock - at for at, _ in batch)
-            return total
-
-        return min((0.0, bound / 2, bound), key=objective)
+    def _scan_plan(self, batch, indices, answers, produced):
+        rows = [batch[i] for i in indices]
+        start = perf_counter()
+        try:
+            self.cv.release()
+            try:
+                values, groups = self.scan(rows)
+            finally:
+                self.cv.acquire()
+        except (MemoryError, ValueError, OverflowError):
+            if len(indices) == 1:
+                raise
+            for i in indices:
+                self._scan_plan(batch, [i], answers, produced)
+            return
+        elapsed = perf_counter() - start
+        self.stats.update(physical_scans=1, input_rows=rows[0][2].row_count,
+                          service_seconds=elapsed, shared_requests=len(rows) - 1)
+        for i, value in zip(indices, values, strict=True):
+            answers[i] = value
+        if self.mode == "independent":
+            return
+        for q, table in groups.items():
+            if len(self.cost) >= 2048 and q not in self.cost:
+                self.cost.pop(next(iter(self.cost)))
+            self.cost[q] = 0.8 * self.cost.get(q, elapsed) + 0.2 * elapsed
+            if q not in self.cache:
+                n = size(table, q)
+                if n <= self.capacity:
+                    produced[q] = table, n
 
     def execute(self, session, region, keys, measure=("count",)):
         if region.snapshot is not self.store.snapshot:
@@ -381,75 +456,26 @@ class Execution:
         with self.cv:
             if session.busy:
                 raise RuntimeError("dependent request submitted before its predecessor returned")
-            if self.mode == "aewo":
-                self.observe(session, q, start)
             session.busy = True
             session.issued = q
             self.stats["requests"] += 1
             try:
-                t_lookup = perf_counter()
-                hit = self.lookup(q)
-                self.stats["retrieval_seconds"] += perf_counter() - t_lookup
-                if hit is not None:
-                    return hit
                 self.pending.append((session, q, region, start, future))
                 self.cv.notify_all()
                 while not future.done():
                     if self.running:
                         self.cv.wait()
                         continue
-                    for row in self.pending.copy():
-                        if self.cache and any(
-                            k == row[1] or self.mode == "aewo" and k.covers(row[1])
-                            for k in self.cache
-                        ):
-                            tic = perf_counter()
-                            row[4].set_result(self.lookup(row[1]))
-                            self.stats["retrieval_seconds"] += perf_counter() - tic
-                            self.pending.remove(row)
-                            self.cv.notify_all()
-                    if future.done():
-                        break
-                    delay = self.waiting(perf_counter())
+                    batch, delay = self.frontier(perf_counter())
                     if delay > 0:
                         before = perf_counter()
                         self.cv.wait(delay)
                         self.stats["scheduler_wait_seconds"] += perf_counter() - before
                         continue
-                    head = self.pending[0][1]
-                    batch = [
-                        row
-                        for row in self.pending
-                        if self.mode == "aewo"
-                        and row[1].population == head.population
-                        and row[1].measure == head.measure
-                    ] or self.pending[:1]
                     chosen = {id(row) for row in batch}
                     self.pending = [row for row in self.pending if id(row) not in chosen]
                     with Dispatch(self, batch):
-                        self.cv.release()
-                        try:
-                            t0 = perf_counter()
-                            answers, groups = self.scan(batch)
-                            cost = perf_counter() - t0
-                        finally:
-                            self.cv.acquire()
-                        self.stats.update(
-                            physical_scans=1,
-                            input_rows=batch[0][2].row_count,
-                            service_seconds=cost,
-                            shared_requests=len(batch) - 1,
-                        )
-                        t_admit = perf_counter()
-                        for query, table in groups.items():
-                            old = self.cost.get(query)
-                            if len(self.cost) >= 2048 and query not in self.cost:
-                                self.cost.pop(next(iter(self.cost)))
-                            self.cost[query] = cost if old is None else 0.8 * old + 0.2 * cost
-                            self.retain(query, table, cost)
-                        self.stats["admission_seconds"] += perf_counter() - t_admit
-                        for row, answer in zip(batch, answers, strict=True):
-                            row[4].set_result(answer)
+                        self._execute_batch(batch)
                 return future.result()
             finally:
                 session.busy = False
@@ -501,9 +527,7 @@ class Session:
 
     def __init__(self, engine):
         self.engine = engine
-        self.operators = deque(maxlen=3)
-        self.open_records = deque(maxlen=engine.lookahead)
-        self.feature = ()
+        self.source_region = ()
         self.remaining = 1
         self.busy = self.generating = False
         self.issued = None
@@ -516,19 +540,10 @@ class Session:
     def __getattr__(self, name):
         return getattr(self.engine.store, name)
 
-    def context(self):
-        return (
-            tuple(self.operators)[-1:],
-            self.feature,
-            (tuple(self.operators), self.remaining // 5),
-        )
-
     def reset_history(self, horizon):
         with self.engine.cv:
-            self.operators.clear()
-            self.open_records.clear()
+            self.source_region = ()
             self.records.clear()
-            self.feature = ()
             self.remaining = horizon
             self.active = True
             self.generating = False
@@ -552,15 +567,10 @@ class Session:
         with self.engine.cv:
             self.decision_made()
             self.engine.stats["logical_steps"] += 1
-            self.records = {}
 
     def finish_action(self, action, candidates, done):
         with self.engine.cv:
-            self.operators.append((action.operator.value, action.column))
-            self.feature = (
-                len(candidates),
-                tuple((r.signature, int(log2(1 + r.row_count))) for r in candidates[:2]),
-            )
+            self.source_region = candidates[0].signature if candidates else ()
             self.remaining = max(0, self.remaining - 1)
             self.active = not done
             if not self.capture and not done:

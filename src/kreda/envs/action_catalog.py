@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from kreda.contracts import EDAAction, Operator
+from kreda.contracts.models import NOMINAL_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,9 @@ class ActionCatalog:
         if action.operator is Operator.FACET:
             return action.column not in candidate.predicate_columns
         if action.operator is Operator.NEIGHBOR:
-            return action.column in candidate.predicate_columns
+            return action.column not in NOMINAL_COLUMNS and action.column in candidate.predicate_columns
+        if action.operator is Operator.DISTRIBUTION and NOMINAL_COLUMNS & candidate.predicate_columns:
+            return False
         if action.operator in {Operator.SUPERSET, Operator.DISTRIBUTION}:
             return len(candidate.predicate_columns) >= 2
         return action.operator is Operator.STOP

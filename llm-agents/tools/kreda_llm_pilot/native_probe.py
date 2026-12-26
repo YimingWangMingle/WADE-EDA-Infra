@@ -24,20 +24,20 @@ def completion_budget(count, limit):
     return max(0, min(1024, limit - count))
 
 
-def main(work=None, seed=None):
+def main(work=None, seed=None, *, dataset=None, context=None):
     base = Path("/root/.cache/modelscope/wade")
     revision = "afc697a11675c59683b9f6596c3ab3b3d661182a"
     sys.path.insert(0, str(base / "deepanalyze-native" / f"DeepAnalyze-{revision}" / "API"))
     from config import STOP_TOKEN_IDS
     from utils import extract_code_from_segment, prepare_vllm_messages
 
-    csv = base / "datasets/data/galaxy/galaxies.csv"
+    csv = dataset or base / "datasets/data/galaxy/galaxies.csv"
     config = Path(__file__).resolve().parents[2] / "configs/kreda/galaxy.yaml"
     import yaml
-    task = yaml.safe_load(config.read_text())["context"]
+    task = context or yaml.safe_load(config.read_text())["context"]
     root = base / "deepanalyze-native"
     work = work or Path(tempfile.mkdtemp(prefix="galaxy-pilot-", dir=root))
-    (work / "galaxies.csv").symlink_to(csv.resolve(strict=True))
+    (work / csv.name).symlink_to(csv.resolve(strict=True))
     messages = prepare_vllm_messages([{"role": "user", "content": task}], str(work))
     url = "http://127.0.0.1:8104/v1/chat/completions"
     http = build_opener(ProxyHandler({}))
@@ -53,7 +53,7 @@ def main(work=None, seed=None):
                     "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                     "--memory=3g", "--cpus=2", "--pids-limit=64", "--log-driver=none",
                     "--tmpfs=/tmp:rw,nosuid,nodev,size=128m", "-w", "/tmp", "-e", "HOME=/tmp",
-                    "-e", "OPENBLAS_NUM_THREADS=1", "-e", "MPLBACKEND=Agg", "-v", f"{deps}:/deps:ro", "-v", f"{csv}:/tmp/galaxies.csv:ro",
+                    "-e", "OPENBLAS_NUM_THREADS=1", "-e", "MPLBACKEND=Agg", "-v", f"{deps}:/deps:ro", "-v", f"{csv}:/tmp/{csv.name}:ro",
                     "--entrypoint=/bin/sleep", image, "infinity"], check=True, stdout=subprocess.DEVNULL)
     status = "round_limit"
     calls = 0

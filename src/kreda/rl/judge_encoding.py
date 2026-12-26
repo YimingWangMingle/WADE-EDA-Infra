@@ -5,24 +5,6 @@ from __future__ import annotations
 from kreda.rl.io import canonical, digest
 
 ENCODING = "grade-judge-packed-v2"
-FORMAT_GUIDE = """
-INPUT FORMAT (the evidence and comparison criterion are unchanged):
-The user message contains EVIDENCE, then COMPARISON. EVIDENCE is shared by both
-continuations. Tables use the explicit column lists in table_columns. Attribute vectors
-follow attribute_order exactly. Region IDs and relation IDs are arbitrary identifiers,
-never preferences or chronological order. Region rows preserve predicates, intervals,
-row_count, root_fraction, and statistics for every attribute. Each statistics row contains
-valid_count, missing_count, mean, std, bin_counts. Null statistics remain unavailable;
-no number has been rounded. Every histogram count, including zero bins, is present.
-A relation row stores the result region, reference region, overlap_source and tv_source.
-tv_source values follow attribute_order; null means the original empty map (no reference).
-Each step result is [relation_id, previously_seen]. Previously_seen is specific to that
-step and branch; it is not a permanent property of the region. Read all results in order.
-Step rows contain step_index, action, outcome, source_id, results. Action objects retain
-candidate_index, operator and column. EVIDENCE contains shared_prefix; COMPARISON contains
-continuation_a followed by continuation_b. Read the common prefix followed by each branch.
-Return exactly the original winner/confidence/reason JSON.
-"""
 
 STATS_FIELDS = ["valid_count", "missing_count", "mean", "std", "bin_counts"]
 REGION_FIELDS = ["predicates", "intervals", "row_count", "root_fraction", "statistics"]
@@ -183,6 +165,8 @@ def semantic_evidence(evidence):
 
 def task_content(task):
     encoding = task.get("encoding")
+    if encoding == "wade-blind-v1":
+        return "Trajectory A:\n" + canonical(task["A"]) + "\n\nTrajectory B:\n" + canonical(task["B"]) + "\n"
     if encoding is None:
         return canonical({k: v for k, v in task.items() if k not in {"pair_id", "orientation"}})
     if encoding == "grade-judge-cards-v3":

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from kreda.contracts.models import NOMINAL_COLUMNS
 from kreda.envs.galaxy_store import EXPLORATION_COLUMNS
 from kreda.rl.io import digest
 
@@ -15,6 +16,7 @@ class EvidenceEncoder:
             raise ValueError("unknown feature mode")
         self.context = context
         self.bins = bins
+        self.columns = EXPLORATION_COLUMNS if set(bins) == set(EXPLORATION_COLUMNS) else sorted(bins)
         self.max_candidates = max_candidates
         self.mode = mode
         self.mean = None if mean is None else np.asarray(mean, dtype=np.float32)
@@ -27,7 +29,7 @@ class EvidenceEncoder:
         first = traces[0]
         encoder = cls(
             context=first.context,
-            bins={c: len(first.root.statistics[c].bin_counts) for c in EXPLORATION_COLUMNS},
+            bins={c: len(v.bin_counts) for c, v in first.root.statistics.items()},
             max_candidates=first.max_candidates,
             mode=mode,
         )
@@ -68,7 +70,7 @@ class EvidenceEncoder:
         if region is not None:
             output = [1.0, region.root_fraction, np.log1p(region.row_count)]
         predicates = dict(region.predicates) if region else {}
-        for column in EXPLORATION_COLUMNS:
+        for column in self.columns:
             n = self.bins[column]
             if region is None:
                 output.extend([0.0] * (n + 5))
@@ -80,6 +82,7 @@ class EvidenceEncoder:
             unit = max(baseline.std or 0, abs(baseline.mean or 0) * 1e-6, 1e-6)
             output.extend(
                 [
+                    float(column in predicates) if column in NOMINAL_COLUMNS else
                     (predicates[column] + 1) / (n + 1) if column in predicates else 0.0,
                     stats.valid_count / max(region.row_count, 1),
                     ((stats.mean or 0) - (baseline.mean or 0)) / unit
@@ -98,7 +101,7 @@ class EvidenceEncoder:
                 ]
             )
             output.extend(
-                region.tv_source.get(c, 0.0) if region else 0.0 for c in EXPLORATION_COLUMNS
+                region.tv_source.get(c, 0.0) if region else 0.0 for c in self.columns
             )
         return output
 
@@ -113,7 +116,7 @@ class EvidenceEncoder:
                 float(step is not None and step.action.operator.value == x) for x in OPERATORS
             )
             row.extend(
-                float(step is not None and step.action.column == x) for x in EXPLORATION_COLUMNS
+                float(step is not None and step.action.column == x) for x in self.columns
             )
             row.extend(float(step is not None and step.outcome == x) for x in OUTCOMES)
             results = step.results if step else []

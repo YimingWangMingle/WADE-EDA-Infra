@@ -17,13 +17,18 @@ class EvidenceExtractor:
 
     def region(self, candidate) -> Region:
         key = candidate.signature
+        capture = getattr(self.store, "capture", False)
+        if capture and (candidate.snapshot is not self.store.snapshot or any(
+            (key, c) not in self.store.records for c in self.store.exploration_columns
+        )):
+            raise ValueError("region is not in this session's observed query results")
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
         stats = {}
         for column in self.store.exploration_columns:
-            if getattr(self.store,"capture",False):
-                stats[column]=AttributeStats(**self.store.observed(candidate,column))
+            if capture:
+                stats[column] = AttributeStats(**self.store.records[key, column])
                 continue
             values = self.store._frame.loc[candidate.row_indices, column].to_numpy(dtype=float)
             values = values[np.isfinite(values)]

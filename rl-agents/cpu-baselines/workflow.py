@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import torch
 
-from kreda.rl.collection import collect_pairs, validate_corpus
+from kreda.rl.collection import calibration_pairs, collect_pairs, validate_corpus
 from kreda.rl.config import load_store
 from kreda.rl.io import file_hash, publication, read_jsonl, verify_publication, write_json, write_jsonl
 from kreda.rl.judging import prepare_judge
@@ -100,6 +100,10 @@ def prepare(method, round_name, root, parents, config):
         raise ValueError('no distinct continuation pairs')
     trace_ids = {p[k] for p in pairs for k in ('a', 'b')}
     traces = [t for key, t in all_traces.items() if key in trace_ids]
+    calibration = calibration_pairs(traces, budget=len(pairs) // 10)
+    replace = [i for i, p in enumerate(pairs) if p["split"] == "train"]
+    for i, pair in zip(reversed(replace[1:]), calibration):
+        pairs[i] = pair
     validate_corpus(traces, pairs)
     staged_materials = root / ('.materials-' + uuid4().hex)
     prepare_judge(traces, pairs, staged_materials, collection=binding)
@@ -158,6 +162,7 @@ def main():
     source = parents[args.seed]
     validate_parent(args.method, args.round, source, args.seed, cfg, store, dataset_id)
     train_policy(cfg, store, dataset_id, identity, reward_path=feedback / 'reward',
+                 backend='shared' if cfg.execution else 'dummy',
                  potential_path=feedback / 'potential', mode='potential', checkpoint=source,
                  output=args.output, seed=args.seed, release_round=args.round, feedback_binding=binding)
 

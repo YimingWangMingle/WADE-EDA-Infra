@@ -14,36 +14,6 @@ POLICY = {
     "support_threshold_is_not_significance": True,
     "omitted": "full per-region histograms and most means/stds; unhighlighted statistics are unavailable, not zero",
 }
-GUIDE = """
-INPUT FORMAT: readable, deterministic evidence summaries, not exhaustive statistics.
-Every executed step and every resulting candidate is listed, including repeats and noops.
-A predicate x[k] means bin k of x using the exact common bin edges (lower, upper].
-ALL means the unfiltered population. Result numbering is local to each step.
-Counts, predicate bin indices and bin edges are exact. Other displayed numbers use five
-significant digits. Missing=none means zero missing values in all attributes; otherwise
-only nonzero missing counts are listed. Jaccard is row-set overlap with the reference.
-Each result's reference is the step source unless a separate reference is printed.
-TV ranges summarize the minimum/maximum binned distribution distance to the reference,
-per attribute over results with nonempty valid samples. TV is descriptive, not a p-value.
-Highlights show the largest TV overall plus the largest within each of redshift, angular
-size (petroRad_r), and other attributes with >=30 valid values on BOTH sides, after excluding
-attributes whose predicate changes in that comparison. This is
-only a deterministic selection of details, NOT a quality score or significance test.
-Highlighted means/stds and valid counts are result/reference. Other distributions are
-not shown: do not infer absent differences or absent corroboration. Selection on correlated
-attributes may still explain highlighted differences. A larger population alone is not
-better; assess relevance, comparability, missingness and follow-through on observations.
-Do not confuse angular size with morphology or stellar mass; neither is directly measured.
-Compare both continuations symmetrically; cite step numbers and concrete evidence briefly.
-Return Tie or Abstain if these summaries do not support a clear choice. Do not reconstruct
-omitted tables or invent statistics. A/B order carries no quality information.
-OUTPUT CONTRACT: Return one JSON object with exactly three keys and no additional keys:
-winner: a JSON string, exactly one of "A", "B", "Tie", "Abstain". A and B refer to the
-continuation labels in THIS request, not an original session identifier.
-confidence: a finite JSON number between 0 and 1, not a percentage or a verbal category.
-reason: a nonempty JSON string containing a brief evidence-grounded explanation, not a list
-or an object. Do not add evidence, scores, analysis, or any other top-level fields.
-"""
 
 
 def _num(value):

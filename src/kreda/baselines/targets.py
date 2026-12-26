@@ -7,7 +7,7 @@ import random
 from pathlib import Path
 
 from kreda.baselines.sources import local_source_path, source_lock, verify_sources
-from kreda.rl.io import file_hash, publication, verify_publication, write_json
+from kreda.rl.io import digest, file_hash, publication, verify_publication, write_json
 
 
 def sample_targets(directory, *, seed, per_class=100):
@@ -76,6 +76,14 @@ def validate_target_provenance(targets, metadata, dataset_id):
     
     content_hashes = {hashlib.sha256(serialized.encode()).hexdigest(),
                       hashlib.sha256(serialized.replace("\n", "\r\n").encode()).hexdigest()}
+    if metadata.get("kind") == "dora-covertype-v1":
+        if (metadata.get("dataset_id") == dataset_id == "78247f5e37fda5f3271c7066cd19754d064a08860d1e3ddb1fb1b2128366c78e"
+                and metadata.get("source_revision") == "89a975c2457cd48e824238ae43c5a3cb762e42c4b4078d9b44a4514055105f6d"
+                and metadata.get("seed") == 0 and metadata.get("per_class") == 100
+                and metadata.get("targets_sha256") in content_hashes
+                and digest(targets) == "b68c96618fc9f6795c4d173a7914c93b0cd55f808fad04d3c0520c66164a1e8f"):
+            return
+        raise ValueError("Covertype target provenance mismatch")
     if (metadata.get("kind") != "dora-official-targets-v1"
             or metadata.get("dataset_id") != dataset_id
             or metadata.get("source_revision") != source_lock("dora")["revision"]

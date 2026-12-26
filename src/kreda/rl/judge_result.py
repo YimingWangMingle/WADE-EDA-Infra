@@ -3,6 +3,25 @@
 from __future__ import annotations
 
 import math
+import re
+
+from kreda.rl.prompts import VERSION
+
+
+def consistent_score(response, version):
+    if version is None:
+        return True
+    if version != VERSION:
+        raise ValueError("unsupported pairwise rubric version")
+    if response["winner"] == "Abstain":
+        return True
+    match = re.match(r"A=([01]{4}); B=([01]{4});\s*\S", response["reason"])
+    if not match or any(bits not in {"0000", "1000", "1100", "1101", "1110", "1111"}
+                        for bits in match.groups()):
+        return False
+    a, b = (bits.count("1") for bits in match.groups())
+    expected = "Tie" if a == b or max(a, b) < 2 else ("A" if a > b else "B")
+    return response["winner"] == expected
 
 
 def validate_result(result):

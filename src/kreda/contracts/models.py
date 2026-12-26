@@ -3,7 +3,15 @@ from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
-ExplorationColumn = Literal["u", "g", "r", "i", "z", "petroRad_r", "redshift"]
+ExplorationColumn = Literal[
+    "u", "g", "r", "i", "z", "petroRad_r", "redshift",
+    "Elevation", "Slope", "Horizontal_Distance_To_Hydrology",
+    "Vertical_Distance_To_Hydrology", "Horizontal_Distance_To_Roadways",
+    "Hillshade_Noon", "Horizontal_Distance_To_Fire_Points",
+    "wait_minutes", "wait_ge_10", "pickup_borough", "request_hour",
+    "weekend", "request_week", "shared_request",
+]
+NOMINAL_COLUMNS = frozenset({"pickup_borough"})
 StepOutcome = Literal["valid", "invalid", "execution_failed", "empty", "noop", "stop"]
 TerminationReason = Literal["budget", "stop", "environment_error"]
 

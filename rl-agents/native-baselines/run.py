@@ -9,15 +9,19 @@ from uuid import uuid4
 from kreda.rl.io import digest, file_hash, read_jsonl, verify_publication, write_json
 from kreda.rl.release_feedback import check_materials, read_json, verify_fit
 from kreda.rl.release_protocol import (
-    ATENA_SLOTS, COLLECTION_GROUPS, COMPUTE_THREADS, EVALUATION_EPISODES, HALFWAY, HORIZON,
+    ATENA_SLOTS, COLLECTION_GROUPS, COMPUTE_THREADS, EVALUATION_EPISODES, GALAXY_ID, HALFWAY, HORIZON,
     POLICY_STEPS, PREFIX_STEPS, TRAINING_SEEDS, collection_seed, cpu_environment,
     evaluation_seed_base,
 )
 
 BASE = Path(__file__).resolve().parent
 OUT = Path(os.environ.get("WADE_NATIVE_RELEASE_OUTPUT", BASE / "output" / "release-zero"))
-DATASET = "d14ec29b31145ad1a7ccdc25c04cee599598b1842e2cc683bcfd758058bbb885"
+DATASET = GALAXY_ID
 METHODS = ("dora", "atena")
+DATA_DIR = Path(os.environ["WADE_NATIVE_DATA"]) if os.environ.get("WADE_NATIVE_DATA") else None
+if DATA_DIR:
+    verify_publication(DATA_DIR)
+    DATASET = read_json(DATA_DIR / "manifest.json")["dataset_id"]
 TRAIN_STAGES = {"origin", "midpoint", "refine", "control-midpoint", "control"}
 COLLECT_STAGES = {"collect0", "collect1", "refresh-collect0", "refresh-collect1"}
 EVAL_STAGES = {"evaluate", "evaluate-control"}
@@ -89,12 +93,12 @@ def command(method, stage, seed, dest):
         raise ValueError("Unsupported WADE stage")
     from kreda.rl.config import load_store
 
-    config_path = BASE.parent / "configs/kreda/galaxy.yaml"
+    config_path = DATA_DIR / "config.yaml" if DATA_DIR else BASE.parent / "configs/kreda/galaxy.yaml"
     cfg, store, db, identity = load_store(config_path)
     if cfg.horizon != HORIZON:
         raise ValueError("native release horizon mismatch")
     if db != DATASET:
-        raise ValueError("Galaxy dataset does not match historical runs")
+        raise ValueError("dataset identity mismatch")
     parent, offset, round_name, feedback, _ = stage_inputs(method, stage, seed)
     training = stage in TRAIN_STAGES
     evaluation = stage in EVAL_STAGES
@@ -107,8 +111,9 @@ def command(method, stage, seed, dest):
         from kreda.baselines.targets import load_targets
 
         if training:
-            targets, meta = load_targets(BASE / "targets", db, store)
+            targets, meta = load_targets(DATA_DIR or BASE / "targets", db, store)
             opt = A3CConfig(
+                gamma=1.0 if feedback else A3CConfig.gamma,
                 workers=1, episodes=HALFWAY // HORIZON, execution_backend="cached-v2",
                 torch_threads=COMPUTE_THREADS, parallel_networks=False
             )
@@ -143,6 +148,7 @@ def command(method, stage, seed, dest):
         )
     req = dict(
         dataset_path=str((config_path.parent / cfg.dataset_path).resolve()),
+        columns=list(store.exploration_columns),
         dataset_id=db,
         dataset_sha256=identity["csv_sha256"],
         context=cfg.context,

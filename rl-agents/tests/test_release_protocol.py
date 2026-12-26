@@ -26,6 +26,16 @@ def load_entry(relative):
     return module
 
 
+def test_native_and_blind_use_the_masked_galaxy_release(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT.parent))
+    monkeypatch.delenv("WADE_NATIVE_DATA", raising=False)
+    from evaluation.generalization.blind import profile_for
+
+    native = load_entry("native-baselines/run.py")
+    expected = "21fb4944e5cdc53ac79511489e1ee3be4e760875a9704ed69f22fac13bb94fea"
+    assert native.DATASET == profile_for(None)["dataset_id"] == expected
+
+
 def test_rl_entrypoints_match_the_exact_policy_budget_and_cpu_profile():
     assert (HALFWAY, POLICY_STEPS) == (102400, 204800)
     config = yaml.safe_load((ROOT / 'experiments/01_ppo_validity/config.yaml').read_text())

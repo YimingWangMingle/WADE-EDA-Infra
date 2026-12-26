@@ -19,6 +19,7 @@ from kreda.rl.io import (
     write_json,
 )
 from kreda.rl.judge_encoding import task_content
+from kreda.rl.private_text import material_text
 from kreda.rl.judge_result import normalize_labels, validate_result
 from kreda.rl.release_protocol import BLIND_MODEL, TRAINING_EXPERT
 
@@ -131,7 +132,7 @@ def run_judge(
         expected = {(r["pair_id"], r["orientation"]) for r in tasks}
         if len(expected) != len(tasks) or not done <= expected:
             raise ValueError("duplicate tasks or unknown saved responses")
-        prompt = (judge_path / "system_prompt.txt").read_text(encoding="utf-8")
+        prompt = material_text(judge_path)
         if transport is None and not api_key:
             raise ValueError("set GRADE_JUDGE_API_KEY for the explicit judge stage")
         journal_lock = Lock()

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from kreda.rl.io import digest, file_hash, read_jsonl, verify_publication, write_json
 from kreda.rl.judge_encoding import task_content
+from kreda.rl.private_text import material_text
 from kreda.rl.judge_result import normalize_labels, validate_result
 from kreda.rl.judge_runner import _append
 
@@ -68,7 +69,7 @@ def recover_responses(judge, responses, *, apply=False):
     os.close(fd)
     try:
         tasks = {(r["pair_id"], r["orientation"]): r for r in read_jsonl(judge / "tasks.jsonl")}
-        prompt = (judge / "system_prompt.txt").read_text(encoding="utf-8")
+        prompt = material_text(judge)
         attempts = {r["attempt"]: r for r in read_jsonl(responses / "attempts.jsonl")}
         raw_rows = read_jsonl(responses / "raw_responses.jsonl")
         saved = (
