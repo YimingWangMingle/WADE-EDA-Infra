@@ -11,7 +11,7 @@
 
 ## 📌 Overview
 
-WADE learns a **terminal reward and stepwise feedback** from expert comparisons of exploration trajectories. We apply it to PPO and Qwen3.5-9B on the SDSS Galaxy table and refresh feedback once halfway through training.
+WADE learns a **terminal reward and stepwise feedback** from expert comparisons of exploration trajectories. We apply it to PPO and Qwen3.5-9B on the SDSS Galaxy table and refresh feedback once halfway through training. We also evaluate how well WADE generalizes across datasets using UCI Covertype for the RL agent and NYC HVFHV for the LLM agent.
 
 <a name="method"></a>
 ## 🧩 Method Overview
@@ -73,7 +73,7 @@ PYTHONHASHSEED=0 python evaluation/paired_aewo.py output/paired
 
 ### ⚖️ Pairwise judging
 
-New runs use the [public prompts and dataset criteria](src/kreda/rl/prompts.py). Each side is scored on a quantitative comparison, sample support, comparability and a further check. The [scorecard check](src/kreda/rl/judge_result.py) verifies the decision against the reported scores, not the underlying scientific judgment. Both presentation orders are evaluated. Inspect `system_prompt.txt` and `manifest.json` in the prepared materials. Archived labels were not rescored.
+In new runs, the judge evaluates each pair in both presentation orders using the same [dataset-specific rubric](src/kreda/rl/prompts.py) for both trajectories. The [scorecard check](src/kreda/rl/judge_result.py) verifies that each decision matches the reported scores. Archived labels were not rescored.
 
 ### 🎯 RL agent · PPO
 
@@ -117,14 +117,13 @@ To evaluate the released adapter for 50 matched sessions of up to 20 decisions, 
 Comparisons include frozen Qwen3.5 (0.8B, 4B and 9B), Gemma 3 4B IT, DeepAnalyze-8B and Qwen3.5-9B trained with execution feedback. Reward ablations compare fixed WADE feedback with curiosity and ATENA-style rewards.
 
 <a name="generalization"></a>
-## 🌐 Cross-Dataset Generalization
+## 🌐 Generalization Across Datasets
 
 ### 🌲 RL · UCI Covertype
 
 [Covertype ZIP](https://archive.ics.uci.edu/static/public/31/covertype.zip)
 
-<details>
-<summary>Reproduce the RL experiment</summary>
+**Reproduce the RL experiment**
 
 Run from the repository root with `covertype.zip` and fresh output paths. Export `KREDA_JUDGE_API_KEY`, `JUDGE_BASE_URL`, `MAX_CALLS` and `ATENA_PY` (the Python executable in the [ATENA environment](src/kreda/baselines/atena-runtime.txt)).
 
@@ -139,14 +138,11 @@ for phase in train train-a2c train-dora train-atena \
 done
 ```
 
-</details>
-
 ### 🚕 LLM · NYC HVFHV
 
 [January 2024 trips](https://d37ci6vzurychx.cloudfront.net/trip-data/fhvhv_tripdata_2024-01.parquet) · [Taxi zones](https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv)
 
-<details>
-<summary>Reproduce the LLM experiment</summary>
+**Reproduce the LLM experiment**
 
 Run from the repository root with both files and fresh output paths. Export `KREDA_JUDGE_API_KEY`, `JUDGE_BASE_URL`, `MAX_CALLS` and `QWEN_9B` (the pinned base model directory). Controls also require `QWEN_4B`, `QWEN_08B`, `GEMMA_4B` and the [DeepAnalyze service](llm-agents/tools/kreda_llm_pilot/native_probe.py).
 
@@ -161,7 +157,11 @@ for phase in train controls blind; do
 done
 ```
 
-</details>
+## 🌌 Generalization Under Distribution Shift
+
+We evaluate frozen agents under a **brightness distribution shift** within the same SDSS Galaxy table. In the 523,290-row subset, the share of bright galaxies increases from about 50% to 75%.
+
+[Data, sampling script and manifest](evaluation/galaxy_shift/)
 
 <a name="weights"></a>
 ## 📁 Data and Weights
@@ -171,4 +171,3 @@ done
 
 - **Expert review inputs:** [RL trajectories](rl-agents/main-method-expert-trajectories/) and [LLM trajectories](llm-agents/main-method-expert-trajectories/) contain 500 and 1,000 pairs per round, respectively, for both initial and midpoint supervision. Both LLM rounds include the training archives and labels.
 - **Evaluation records:** [Blind judgment and Galaxy distribution-shift scores](trajectory-data/) 
-- **Shifted Galaxy table:** [Data, sampling script and manifest](evaluation/galaxy_shift/) for a 523,290-row subset. The share of bright galaxies rises from about 50% to 75% to test frozen agents under a change in brightness distribution.
