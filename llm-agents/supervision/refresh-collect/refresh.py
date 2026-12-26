@@ -12,13 +12,16 @@ CHECKPOINT = "11ab5de524bf8e1ebcbd26597ec82f46a16ab7abbbfe16e4463f9469812c237c"
 ADAPTER = "68bcd2f721072216ae5261529919dc36e221d277770db920192a900ac917c130"
 CONFIG = "c22a630bc0d90bde9dcce2141bfbc668a6a0c8e1f6fc3a034d36b995eb81c535"
 MODEL = "wade-qwen35-9b-group016"
-MASKED_STORE = "5fd699bc16742b5033428367f2d4816dc9bfb7f2502bba67d3fb5f8d90298df0"
+RAW_STORE = "8b142661072f1bb731aed83b6abce88ae1d7352394dca165707e9ad589ad506c"
+PARENT = "5cdeaaca73f0d523e405616944a4d9f8c15201356e7c78beaa4fbcf706be85fe"
 
 
 def source(setup, seal):
-    if setup["files"]["/job/galaxy_store.py"] == MASKED_STORE:
+    if setup["files"]["/job/galaxy_store.py"] != RAW_STORE:
+        raise ValueError("expected the raw Galaxy loader")
+    if seal["protocol"] != PARENT:
         if seal["checkpoint_sha256"] == CHECKPOINT:
-            raise ValueError("archived checkpoint cannot belong to a masked run")
+            raise ValueError("archived checkpoint cannot belong to a new run")
         return seal["checkpoint_sha256"], seal["adapter_sha256"], seal["adapter_config_sha256"]
     return CHECKPOINT, ADAPTER, CONFIG
 
@@ -63,7 +66,7 @@ def main():
             raise ValueError("wrong policy service")
     store = gate.GalaxyStore.from_csv(csv, n_bins=cfg["n_bins"])
     slots = schedule()
-    family = "wade-refresh-016-masked-v1"
+    family = "wade-refresh-016-raw-v1"
     meta = dict(protocol=family, slots=slots, policy=adapter, model=MODEL, seal=seal,
                 dataset=setup["csv"], context=cfg["context"], image=setup["image"],
                 histogram_edges={k:[v if math.isfinite(v) else None for v in vs]

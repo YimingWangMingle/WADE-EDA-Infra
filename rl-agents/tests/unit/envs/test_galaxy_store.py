@@ -19,22 +19,23 @@ def test_csv_load_preserves_large_object_ids_and_quantile_edges() -> None:
     assert all(edges[-1] == float("inf") for edges in store.bin_edges.values())
 
 
-def test_missing_magnitude_is_excluded_per_column_before_binning(tmp_path):
+def test_raw_sentinel_is_counted_but_blank_is_missing(tmp_path):
     from kreda.envs.aewo import Execution
     from kreda.rl.evidence import EvidenceExtractor
 
     csv = tmp_path / "galaxies.csv"
     csv.write_text("objID,u,g,r,i,z,petroRad_r,redshift\n" + "".join(
-        f"{i},{i},{i},{r},{i},{i},{i},{i}\n" for i, r in enumerate([-9999, 10, 20, 30, 40])
+        f"{i},{i},{i},{r},{i},{i},{i},{i}\n" for i, r in enumerate([-9999, 10, 20, 30, 40, ""])
     ))
     store = GalaxyStore.from_csv(csv, n_bins=2)
     root = store.root()
     stats = EvidenceExtractor(store).region(root).statistics
-    assert root.row_count == stats["g"].valid_count == 5
-    assert store.bin_edges["r"][1] == 25
-    assert (stats["r"].valid_count, stats["r"].missing_count, stats["r"].mean) == (4, 1, 25)
-    assert stats["r"].bin_counts == [2, 2]
-    assert sum(c.row_count for c in store.facet(root, "r")) == 4
+    assert root.row_count == stats["g"].valid_count == 6
+    assert store.bin_edges["r"][1] == 20
+    assert (stats["r"].valid_count, stats["r"].missing_count) == (5, 1)
+    assert stats["r"].mean == pytest.approx((-9999 + 100) / 5)
+    assert stats["r"].bin_counts == [3, 2]
+    assert sum(c.row_count for c in store.facet(root, "r")) == 5
     session = Execution(store, "aewo", policy_version="test").session()
     assert session.observed(root, "r") == stats["r"].model_dump()
 

@@ -58,7 +58,6 @@ class GalaxyStore:
         *,
         bin_edges: Mapping[str, Sequence[float]] | None = None,
         dataset_version: str,
-        replay_v1: bool = False,
     ) -> None:
         if n_bins < 2:
             raise ValueError("n_bins must be at least 2")
@@ -73,8 +72,7 @@ class GalaxyStore:
         self._frame.reset_index(drop=True, inplace=True)
         self._frame["objID"] = self._frame["objID"].astype("string")
         for column in self.exploration_columns:
-            values = pd.to_numeric(self._frame[column], errors="coerce")
-            self._frame[column] = values if replay_v1 else values.mask(values == -9999)
+            self._frame[column] = pd.to_numeric(self._frame[column], errors="coerce")
 
         self.bin_edges = self._build_edges(bin_edges)
         self._bin_codes = pd.DataFrame(index=self._frame.index)
@@ -94,8 +92,6 @@ class GalaxyStore:
         n_bins: int,
         row_limit: int | None = None,
         bin_edges: Mapping[str, Sequence[float]] | None = None,
-        *,
-        replay_v1: bool = False,
     ) -> GalaxyStore:
         path = Path(path)
         columns = ["objID", *cls.exploration_columns]
@@ -113,7 +109,6 @@ class GalaxyStore:
             n_bins,
             bin_edges=bin_edges,
             dataset_version=dataset_version,
-            replay_v1=replay_v1,
         )
 
     @property

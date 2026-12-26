@@ -70,7 +70,7 @@ def main():
             raise ValueError("wrong rehearsal or Galaxy snapshot")
         inputs.append((i, rec))
     out = Path("/result")
-    reference = GalaxyStore.from_csv(csv, n_bins=cfg["n_bins"], replay_v1=True)
+    reference = GalaxyStore.from_csv(csv, n_bins=cfg["n_bins"])
     reports = check(reference, cfg, inputs)
     del reference
     (out/"reference-gate.json").write_text(json.dumps(reports))

@@ -10,12 +10,20 @@ anchor=wade-9b-phase1-1000-npu5-v1
 img=$(docker inspect -f '{{.Image}}' "$anchor")
 pilot=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/pilot"}}{{.Source}}{{end}}{{end}}' "$anchor")
 [[ -d "$pilot/src" && -s "$phase/refresh-required.json" ]]
-store=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"]["/job/galaxy_store.py"])' "$phase/setup.json")
-case "$store" in
-  "$(sha256sum frozen/galaxy_store.py | cut -d' ' -f1)") job="$PWD/frozen" ;;
-  "$(sha256sum ../phase-one/galaxy_store.py | cut -d' ' -f1)") job="$(realpath ../phase-one)" ;;
-  *) echo 'Unknown phase-one Galaxy loader' >&2; exit 1 ;;
-esac
+job=$(python3 - "$phase/setup.json" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+
+files = json.loads(Path(sys.argv[1]).read_bytes())["files"]
+for folder in (Path("frozen"), Path("../phase-one")):
+    if all(hashlib.sha256((folder / name).read_bytes()).hexdigest() == files["/job/" + name]
+           for name in ("galaxy_store.py", "aewo.py")):
+        print(folder.resolve())
+        break
+else:
+    raise SystemExit("Unknown phase-one Galaxy loader or executor")
+PY
+)
 common=(--pull=never --network none -v "$PWD:/delivery:ro" -v "$job:/job:ro"
   -v "$pilot:/pilot:ro" -v "$t/env-tf530-v1:/trainenv:ro" -v "$phase:/phase:ro"
   -e GRPO_IMAGE="$img" -e PYTHONDONTWRITEBYTECODE=1 -e OMP_NUM_THREADS=2 -e HF_HUB_OFFLINE=1)

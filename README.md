@@ -44,6 +44,8 @@ python -m pytest -q rl-agents/tests llm-agents/grpo/test_grpo.py
 <a name="data"></a>
 ## 📦 Data Preparation
 
+**Galaxy preprocessing.** Agent training and trajectory replay retain finite values as stored, including the SDSS sentinel `-9999`, in bins and aggregates. `valid_count` counts finite numbers, not necessarily valid physical measurements. `missing_count` counts non-finite values after numeric conversion. The standalone AEWO benchmark masks `-9999`; the distribution-shift sampler excludes it when defining brightness groups.
+
 Restore the Galaxy table (2,616,449 rows), verify its checksum and make it available to both agents:
 
 ```bash

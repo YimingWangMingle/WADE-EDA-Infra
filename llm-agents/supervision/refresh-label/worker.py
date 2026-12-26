@@ -20,7 +20,7 @@ def main():
     c=int(os.environ["WORKER_CARD"])
     if (d["schedule"]!=sha(raw) or d["owners"]!=allocate(d["existing_prefix"],d["cards"]) or c not in d["cards"]
         or sc["slots"]!=refresh.schedule() or sc["model"]!=refresh.MODEL
-        or sc["protocol"]!="wade-refresh-016-masked-v1" or sc["image"]!=os.environ["IMAGE_ID"]
+        or sc["protocol"]!="wade-refresh-016-raw-v1" or sc["image"]!=os.environ["IMAGE_ID"]
         or sc["scripts"]!={p.name:gate.file_hash(p) for p in Path("/job").glob("*.py")}):
         raise ValueError("worker protocol mismatch")
     csv=Path("/galaxy/galaxies.csv")

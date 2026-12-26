@@ -26,13 +26,13 @@ def load_entry(relative):
     return module
 
 
-def test_native_and_blind_use_the_masked_galaxy_release(monkeypatch):
+def test_native_and_blind_use_the_raw_galaxy_release(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT.parent))
     monkeypatch.delenv("WADE_NATIVE_DATA", raising=False)
     from evaluation.generalization.blind import profile_for
 
     native = load_entry("native-baselines/run.py")
-    expected = "21fb4944e5cdc53ac79511489e1ee3be4e760875a9704ed69f22fac13bb94fea"
+    expected = "d14ec29b31145ad1a7ccdc25c04cee599598b1842e2cc683bcfd758058bbb885"
     assert native.DATASET == profile_for(None)["dataset_id"] == expected
 
 

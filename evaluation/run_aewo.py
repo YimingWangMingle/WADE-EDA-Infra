@@ -71,6 +71,9 @@ def galaxy():
     frame = pd.read_csv(BytesIO(raw), dtype={"objID": str},
                         usecols=["objID", *GalaxyStore.exploration_columns])
     assert len(frame) == 2616449
+    # The archived standalone benchmark masked sentinels before binning.
+    for column in GalaxyStore.exploration_columns:
+        frame[column] = frame[column].mask(frame[column] == -9999)
     return GalaxyStore(frame, 10, dataset_version=GALAXY)
 
 

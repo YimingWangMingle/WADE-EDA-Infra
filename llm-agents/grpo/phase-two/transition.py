@@ -11,7 +11,7 @@ PARENT = "5cdeaaca73f0d523e405616944a4d9f8c15201356e7c78beaa4fbcf706be85fe"
 CK = "11ab5de524bf8e1ebcbd26597ec82f46a16ab7abbbfe16e4463f9469812c237c"
 ADAPTER = "68bcd2f721072216ae5261529919dc36e221d277770db920192a900ac917c130"
 CONFIG = "c22a630bc0d90bde9dcce2141bfbc668a6a0c8e1f6fc3a034d36b995eb81c535"
-MASKED_STORE = "5fd699bc16742b5033428367f2d4816dc9bfb7f2502bba67d3fb5f8d90298df0"
+RAW_STORE = "8b142661072f1bb731aed83b6abce88ae1d7352394dca165707e9ad589ad506c"
 EXCLUSIONS = {"train": [154, 290, 542, 730], "validation": [868], "test": []}
 
 
@@ -47,7 +47,7 @@ def checked_parent(phase):
     replay = seal["protocol"] != PARENT
     if replay:
         from boundary import initial
-        need(old["files"]["/job/galaxy_store.py"] == MASKED_STORE and
+        need(old["files"]["/job/galaxy_store.py"] == RAW_STORE and
              old["version"] == "kreda-grpo-16plus16-v1" and old["refresh_after"] == 16 and
              old["arm"] == "full" and old["physical_execution"] == "aewo" and
              seal["checkpoint_sha256"] != CK, "wrong replay parent")
@@ -66,7 +66,7 @@ def child_protocol(old, live, code, checkpoint):
     expected.update(version="kreda-grpo-v1", feedback=live["feedback"])
     need(live == expected and live["arm"] == "full" and live["physical_execution"] == "aewo",
          "phase-two runtime differs from phase one")
-    version = "wade-grpo-16plus16-phase2-v1" if checkpoint == CK else "wade-grpo-masked-archive-replay-v1"
+    version = "wade-grpo-16plus16-phase2-v1" if checkpoint == CK else "wade-grpo-raw-archive-replay-v1"
     return dict(live, version=version, parent_protocol=digest(old),
                 checkpoint_sha256=checkpoint, refresh_after=16, transition_code=code)
 
